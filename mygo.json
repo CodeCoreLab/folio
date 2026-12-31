@@ -1,0 +1,15 @@
+{
+  "name": "Folio",
+  "slug": "folio",
+  "identifier": "com.codecorelab.folio",
+  "version": "0.1.0",
+  "publisher": "Folio",
+  "license": "MIT",
+  "out": "build",
+  "fileAssociations": [
+    { "ext": ["md", "markdown"], "name": "Markdown Document", "mimeType": "text/markdown" },
+    { "ext": ["txt"], "name": "Plain Text Document", "mimeType": "text/plain" }
+  ],
+  "macos": { "signingIdentity": "-" },
+  "linux": { "maintainer": "Folio Authors <folio@example.com>" }
+}
