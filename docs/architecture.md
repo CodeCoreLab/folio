@@ -50,7 +50,7 @@
 ┌──────────────────────────────────▼──────────────────────────────────────────┐
 │ internal/doc      编码探测与回写、文件大小策略、原子写入                    │
 │ internal/format   Go/JSON 内置格式化 + 外部工具；Markdown 代码块格式化     │
-│ internal/ai       OpenAI 兼容 SSE / Ollama 流式客户端、改写提示词与清洗    │
+│ internal/ai       OpenAI 兼容 / Anthropic / Gemini / Ollama 流式客户端、提示词 │
 │ internal/session  多标签会话、光标/滚动、未保存草稿 JSON 持久化            │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -86,7 +86,8 @@
 | 多编码 | `internal/doc/encoding.go` | UTF-8、UTF-8 BOM、UTF-16 LE/BE、GB18030、Big5、Shift-JIS；无 BOM 时 UTF-8 优先，旧编码要求往返字节一致，避免乱码误判；保存按原编码写回 |
 | 文件安全 | `internal/doc/file.go` | ≤2 MiB 全功能；2–20 MiB 关闭软装饰（当前策略接口）；>20 MiB 只读并提示；>256 MiB 拒绝；只读权限位检测；临时文件 + fsync + rename 原子替换 |
 | 会话恢复 | `internal/session` + `app.persist/restoreSession` | 记录标签路径、光标、滚动位置与未保存草稿；损坏 JSON 自动回退为空；启动无标签时打开欢迎文档 |
-| AI 改写 | `internal/ai` + `app.openAI/runAI/applyAI` | 优先改写选区，无选区则全文；OpenAI 兼容 `/chat/completions` SSE 与 Ollama `/api/chat` NDJSON；流式显示，可停止、重新生成、替换；自动剥掉仅包一层的外层代码围栏 |
+| AI 改写 | `internal/ai` + `app.openAI/runAI/applyAI` | 优先改写选区，无选区则全文；四种流式协议：OpenAI 兼容 `/chat/completions`、Anthropic `/v1/messages`、Google Gemini `:streamGenerateContent?alt=sse` 均为 SSE；Ollama `/api/chat` 为 NDJSON；流式显示，可停止、重新生成、替换；自动剥掉仅包一层的外层代码围栏 |
+| 界面与排版 | `view.go` | 标签栏 / 响应式 `Toolbar`（放不下的命令自动收进末尾溢出菜单）/ `Segmented` 视图切换 / 侧栏文档信息徽标 / 模态弹窗统一标题层级；主题在框架锌灰调色板上微调表面色与圆角，预览限制为 820 DIP 阅读栏宽 |
 | 原生体验 | `main.go` 菜单、`view.go` 弹窗 | 未保存关闭确认（单标签与退出）、设置弹窗、关于弹窗、Toast 提示、侧栏文档信息、只读徽标 |
 
 ### 2.4 三端一致性清单
@@ -119,14 +120,15 @@
 
 ### 3.4 AI 能力
 
-- 协议层只依赖 `net/http`，三端无疑似依赖；流式回调通过 `update` 逐块合并。
+- 协议层只依赖 `net/http`，三端无额外依赖；同一套 `RewriteMessages` 适配四种协议：OpenAI 兼容（Bearer + `/chat/completions`）、Anthropic（`x-api-key` + `anthropic-version` + 系统提示词独立字段）、Google Gemini（`x-goog-api-key` + `systemInstruction`，`alt=sse`）、Ollama（本地 `/api/chat` NDJSON）。流式回调通过 `update` 逐块合并。
+- 设置弹窗按 `ai.Providers` 生成协议下拉，接口地址/Key/模型占位提示随协议切换；`ProviderByID` 是唯一数据源，新增协议只需扩展 `ai.go` 的分发与实现。
 - 提示词把选区包在 `<TEXT>` 标签里，系统提示要求「只返回替换文本」；应用前再用 `ExtractReplacement` 清掉模型误加的单层围栏。
 - 隐私：API Key 写在本地 `settings.json`（0600），不上传；后续建议改用 `mygo.Secrets` 存系统钥匙串。若面向团队，可增加「发送前脱敏/仅发送选区」开关。
 - 后续可加：对话式侧栏、对选中代码解释/生成测试、按标题流式生成整篇文档（复用 `markdown.Stream`）。
 
 ### 3.5 测试策略
 
-- 核心层单元测试：编码 BOM/旧编码/兜底/往返、文件阈值/原子写/只读、Go & JSON 格式化与围栏格式化、OpenAI/Ollama 流式（httptest）、错误模型、提示词与围栏清洗、会话读写与损坏回退。
+- 核心层单元测试：编码 BOM/旧编码/兜底/往返、文件阈值/原子写/只读、Go & JSON 格式化与围栏格式化、OpenAI/Anthropic/Gemini/Ollama 四协议流式（httptest）、协议清单与分发覆盖、错误模型、提示词与围栏清洗、会话读写与损坏回退。
 - 视图层用 `ui.NewTester` 无窗口跑真实视图：欢迎文档预览、打开 Markdown 分栏编辑与保存、工具栏格式化 Go 文件并落盘、Markdown 代码块格式化、未保存关闭三选一、AI 弹窗流式结果替换选区、GB18030 + CRLF 保存往返、设置与会话恢复。
 - 运行：`go test ./...`（当前 5 个包全部通过）。建议发布前增加三端冒烟脚本：启动 → 打开文件 → 格式化 → 保存 → 退出。
 
@@ -170,7 +172,7 @@ folio/
 ├── internal/
 │   ├── doc/                编码探测与转换、大小策略、原子写入（+ 测试）
 │   ├── format/             Go/JSON/外部工具、Markdown 代码块格式化（+ 测试）
-│   ├── ai/                 OpenAI 兼容 / Ollama 流式客户端、提示词（+ 测试）
+│   ├── ai/                 OpenAI 兼容 / Anthropic / Gemini / Ollama 流式客户端与提示词（+ 测试）
 │   └── session/            会话与草稿存储（+ 测试）
 ├── mygo.json               三端打包、文件关联、标识与版本
 ├── resources/icon.png      应用图标
@@ -188,14 +190,14 @@ folio/
 
 ## 7. 当前状态与下一步
 
-**已交付**：可编译运行的 Windows/macOS/Linux 三端应用骨架与完整功能路径；`go build ./...`、`go vet ./...`、`go test ./...` 全部通过；Windows 产物可由 `go tool mygo build` 生成。
+**已交付**：可编译运行的 Windows/macOS/Linux 三端应用；`go vet ./...`、`go test ./...` 全部通过；`go tool mygo build` 生成 Windows 产物（16 MB）；`.github/workflows/build.yml` 三端 CI 矩阵（windows-amd64 / darwin-universal / linux-amd64，各跑 vet → test → build 并上传产物）已首推成功；AI 改写支持 OpenAI 兼容、Anthropic、Google Gemini 与本地 Ollama 四种流式协议；界面已完成设计系统重做（响应式工具栏、分段视图切换、统一弹窗层级、阅读栏限宽）。
 
 **下一迭代优先项**：
 
-1. 三端 CI 矩阵 + 冒烟测试，补齐 macOS 签名/公证与 Windows 安装器配置。
+1. 真机冒烟（中文输入法、字体回退、窗口缩放）；补齐 macOS 签名/公证与 Windows 安装器安装流程。
 2. 外部修改冲突提示与去抖自动保存；清理遗留 `build/` 产物（`.gitignore`）。
 3. 文档大纲、全文搜索（Open 文件范围内）与最近文件列表。
 4. HTML/DOCX 导入与 HTML/PDF 导出（第 4 节方案）。
 5. 主题/字体设置面板与代码块复制/格式化提示的细节打磨；AI Key 迁移到系统钥匙串。
 
-> 注：本次环境为 Windows，已验证 Windows 编译与全部自动化测试；macOS 与 Linux 的构建命令与配置已就位，需在有对应工具链的机器或 CI 上执行并做真机冒烟。
+> 注：本地环境为 Windows，已验证 Windows 编译与全部自动化测试；macOS 与 Linux 由 GitHub Actions 矩阵完成 vet/test/构建，真机交互（输入法、字体、DPI）仍建议发布前人工冒烟。
