@@ -7,6 +7,7 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -61,6 +62,9 @@ func main() {
 	a := newApp()
 	a.loadPersisted()
 	mygo.App.SetName("Folio")
+	// The interface is written in Simplified Chinese; this also makes the
+	// framework's role menus and control texts (编辑、窗口、撤销、复制…) match.
+	mygo.App.SetLanguages("zh-Hans")
 	mygo.App.OnOpenFile(func(path string) {
 		a.run(func() {
 			if a.win == nil {
